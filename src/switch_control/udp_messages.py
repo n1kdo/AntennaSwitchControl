@@ -19,13 +19,18 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-__version__ = '0.1.1'  # 2026-11-25
+__version__ = '0.1.2'  # 2026-11-28
 
 import asyncio
 import micro_logging as logging
+from utils import upython
 import socket
-from struct import calcsize, pack_into, unpack
+from struct import calcsize, pack_into
 from ringbuf_queue import RingbufQueue
+
+if not upython:
+    def const(i):
+        return i
 
 
 '''
@@ -37,19 +42,30 @@ from ringbuf_queue import RingbufQueue
                    'hostname': config['hostname'],           # 64 char limit from UI
                    }
 '''
-# uint8 uint8 16s 16s 20s 20s 20s 20s 20s 20s 20s 20s hhhhhhhh64s
-STATUS_BROADCAST_FMT = 'BB16s16s20s20s20s20s20s20s20s20shhhhhhhh64s'
+# uint8 uint8 16s 16s 20s 20s 20s 20s 20s 20s 20s 20s HHHHHHHH 64s
+STATUS_BROADCAST_FMT = 'BB16s16s20s20s20s20s20s20s20s20sHHHHHHHH64s'
 STATUS_BROADCAST_SIZE = calcsize(STATUS_BROADCAST_FMT)
-RADIO_1_ANTENNA_OFFSET = 0
-RADIO_2_ANTENNA_OFFSET = 1
-RADIO_NAMES_OFFSET = 2
-RADIO_NAMES_SIZE = 2
-ANTENNA_NAMES_OFFSET = 4
-ANTENNA_NAMES_SIZE = 8
-ANTENNA_BANDS_OFFSET = 12
-ANTENNA_BANDS_SIZE = 8
-SWITCH_NAME_OFFSET = 20
+# noinspection PyUnboundLocalVariable
+NUM_RADIOS = const(2)   # this is the number of radios, not the size of the radio names, which are 16 chars
+NUM_ANTENNAS = const(8)  # this is the number of antennas, not the size of the antenna names, which are 20 chars
+RADIO_NAMES_LENGTH = const(16)
+ANTENNA_NAMES_LENGTH = const(20)
+ANTENNA_BANDS_LENGTH = const(2)  # uint16 -- 2 bytes.
+SWITCH_NAME_LENGTH = const(64)
 
+# offsets into the raw message bytes
+BCAST_ANTENNAS_SELECTED_OFFSET = const(0)
+BCAST_RADIO_NAMES_OFFSET = const(BCAST_ANTENNAS_SELECTED_OFFSET + 2)
+BCAST_ANTENNA_NAMES_OFFSET = const(BCAST_RADIO_NAMES_OFFSET + NUM_RADIOS * RADIO_NAMES_LENGTH)
+BCAST_ANTENNA_BANDS_OFFSET = const(BCAST_ANTENNA_NAMES_OFFSET + NUM_ANTENNAS * ANTENNA_NAMES_LENGTH)
+BCAST_SWITCH_NAME_OFFSET = const(BCAST_ANTENNA_BANDS_OFFSET + NUM_ANTENNAS * ANTENNA_BANDS_LENGTH)
+
+#offsets into the _MSG_UDP_RESPONSE message payload
+MSG_PAYLOAD_ANTENNAS_SELECTED = const(0)
+MSG_PAYLOAD_RADIO_NAMES = const(1)
+MSG_PAYLOAD_ANTENNA_NAMES = const(2)
+MSG_PAYLOAD_ANTENNA_BANDS = const(3)
+MSG_PAYLOAD_LENGTH = const(4)
 
 def calculate_broadcast_address(ip_address, netmask):
     # validate quick sanity of inputs
@@ -74,6 +90,7 @@ def calculate_broadcast_address(ip_address, netmask):
     ]))
     return bcast_addr
 
+
 def _fit_and_encode(s, length):
     """Encode string to bytes, truncate or pad with NUL to length."""
     if s is None:
@@ -86,6 +103,39 @@ def _fit_and_encode(s, length):
     if len(s) < length:
         s = s + (b'\x00' * (length - len(s)))
     return s
+
+
+def _compare_byte_range(buf1, buf2, start: int, length: int):
+    end = start + length
+    i = start
+    while i < end:
+        if buf1[i] != buf2[i]:
+            return False
+        i += 1
+    return True
+
+
+def _extract_bytes(buf, start: int, length: int):
+    end = start + length - 1
+    while end >= start and buf[end] == 0:
+        end -= 1
+    return bytes(buf[start:end+1])
+
+
+def _extract_list(buf, start: int, length: int, qty: int):
+    l = []
+    for i in range(0,qty):
+        l.append(_extract_bytes(buf, start, length))
+        start += length
+    return l
+
+def _extract_list_uints(buf, start: int, qty: int):
+    l = []
+    for i in range(0, qty):
+        uint = buf[start] + buf[start + 1] * 256
+        l.append(uint)
+        start += 2
+    return l
 
 
 class SendBroadcasts:
@@ -177,13 +227,15 @@ class ReceiveBroadcasts:
     class that receives antenna control UDP messages from BandSelectors.
     """
 
-    def __init__(self, receive_ip, receive_port, message_queue: RingbufQueue, message_id: int):
+    def __init__(self, receive_ip, receive_port, message_queue: RingbufQueue, message_id: int, switch_name: bytes):
         self.receive_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.receive_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.msgq = message_queue
         self.msgid = message_id
+        self._switch_name = switch_name
         self.buf = bytearray(STATUS_BROADCAST_SIZE)
         self.last_buf = bytearray(STATUS_BROADCAST_SIZE)
+
         self.run = True
         try:
             sockaddr = socket.getaddrinfo(receive_ip, receive_port)[0][-1]
@@ -205,6 +257,14 @@ class ReceiveBroadcasts:
         """
         self.last_buf[:STATUS_BROADCAST_SIZE] = b'\0' * STATUS_BROADCAST_SIZE
 
+    def set_switch_name(self, name: bytes):
+        """
+        Update the expected switch name (e.g. changed via the API) and force
+        re-validation of the next datagram.
+        """
+        self._switch_name = name
+        self.invalidate()
+
     async def wait_for_datagram(self):
         while self.run:
             try:
@@ -216,22 +276,37 @@ class ReceiveBroadcasts:
                 else:
                     # if logging.should_log(logging.DEBUG):
                     #    logging.debug(f'udp_data "{self.buf}"', 'udp_messages:ReceiveBroadcasts:wait_for_datagram')
-                    if self.buf != self.last_buf:
+
+                    # new approach
+
+                    # ALWAYS extract the switch name because if that does not match, there is no point in parsing the rest of the message
+                    switch_name = _extract_bytes(self.buf, BCAST_SWITCH_NAME_OFFSET, SWITCH_NAME_LENGTH)
+
+                    if switch_name == self._switch_name:
+                        payload = [[],[],[],[]]
+
+                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNAS_SELECTED_OFFSET, 2):
+                            antennas_selected = [self.buf[0], self.buf[1]]
+                            payload[MSG_PAYLOAD_ANTENNAS_SELECTED] = antennas_selected
+
+                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_RADIO_NAMES_OFFSET, 2 * RADIO_NAMES_LENGTH):
+                            radio_names = _extract_list(self.buf, BCAST_RADIO_NAMES_OFFSET, RADIO_NAMES_LENGTH, NUM_RADIOS)
+                            payload[MSG_PAYLOAD_RADIO_NAMES] = radio_names
+
+                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_NAMES_OFFSET, NUM_ANTENNAS * ANTENNA_NAMES_LENGTH):
+                            antenna_names = _extract_list(self.buf, BCAST_ANTENNA_NAMES_OFFSET, ANTENNA_NAMES_LENGTH, NUM_ANTENNAS)
+                            payload[MSG_PAYLOAD_ANTENNA_NAMES] = antenna_names
+
+                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS * ANTENNA_BANDS_LENGTH):
+                            antenna_bands = _extract_list_uints(self.buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS)
+                            payload[MSG_PAYLOAD_ANTENNA_BANDS] = antenna_bands
+                        msg = (self.msgid, payload)
+                        await self.msgq.put(msg)
                         self.last_buf[:STATUS_BROADCAST_SIZE] = self.buf
-                        stuff = unpack(STATUS_BROADCAST_FMT, self.buf)
-                        data = []
-                        for item in stuff:
-                            if isinstance(item, bytes):
-                                item = item.partition(b'\0')[0]
-                            data.append(item)
-                        #if logging.should_log(logging.DEBUG):
-                        #    logging.debug(f'message data "{data}"', 'udp_messages:ReceiveBroadcasts:wait_for_datagram')
-                        msg = (self.msgid, data)
-                        await self.msgq.put(msg)
                     else:
-                        #logging.debug('unchanged UDP message, sending heartbeat only.', 'udp_messages:ReceiveBroadcasts:wait_for_datagram')
-                        msg = (self.msgid, [])
-                        await self.msgq.put(msg)
+                        if logging.should_log(logging.DEBUG):
+                            logging.debug(f'unexpected msg_switch_name {switch_name}, want switch_name {self._switch_name}',
+                                            'udp_messages:ReceiveBroadcasts:wait_for_datagram')
 
             except OSError:
                 # this is a timeout exception, no data was received, this is not abnormal.
