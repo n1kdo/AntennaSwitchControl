@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.34'  # 2026-11-16
+__version__ = '0.1.35'  # 2026-12-01
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -29,6 +29,8 @@ __version__ = '0.1.34'  # 2026-11-16
 # OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 # OF THE POSSIBILITY OF SUCH DAMAGE.
 
+import asyncio
+import gc
 import json
 import socket
 import time
@@ -48,7 +50,6 @@ from relays import set_port
 import micro_logging as logging
 import udp_messages
 
-import asyncio
 if upython:
     from asyncio import TimeoutError  # micropython has no builtin TimeoutError
 else:
@@ -413,6 +414,7 @@ async def main():
     ap_mode = ap_mode_button.value() == 0
 
     if upython:
+        gc.threshold(2048)
         picow_network = PicowNetwork(config, DEFAULT_SSID, DEFAULT_SECRET, access_point_mode=ap_mode)
         morse_code_sender = MorseCode(morse_led)
         if logging.get_level() != logging.DEBUG and Watchdog is not None:
@@ -436,6 +438,12 @@ async def main():
     while keep_running:
         if upython:
             await asyncio.sleep(0.25)
+
+            if four_count == 0 and logging.should_log(logging.DEBUG):
+                free = gc.mem_free()
+                alloc = gc.mem_alloc()
+                logging.debug(f'Memory: {alloc} allocated, {free} free ({free / (free + alloc) * 100:6.2f}% free)')
+
             four_count += 1
             if four_count >= 4:  # check for new message every one second
                 if picow_network is not None:
