@@ -45,7 +45,7 @@ from antennas_selected_data import AntennasSelectedData
 from config_data import ConfigData
 from morse_code import MorseCode
 from ntp import get_ntp_time
-from utils import is_hostname, is_ipv4, milliseconds, safe_int, upython
+from utils import is_hostname, is_ipv4, milliseconds, safe_int, upython, safe_bool
 from relays import set_port
 import micro_logging as logging
 import udp_messages
@@ -193,7 +193,12 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 logging.warning('hostname %s not valid' % hostname, 'main:api_config_callback')
         dhcp_arg = args.get('dhcp')
         if dhcp_arg is not None:
-            config['dhcp'] = safe_int(dhcp_arg, 0) == 1
+            dhcp = safe_bool(dhcp_arg)
+            if dhcp is None:
+                errors = True
+                logging.warning('dhcp %s not valid' % dhcp_arg, 'main:api_config_callback')
+            else:
+                config['dhcp'] = dhcp
         ip_address = args.get('ip_address')
         if ip_address is not None:
             if ip_address == '' or is_ipv4(ip_address):
@@ -442,7 +447,8 @@ async def main():
             if four_count == 0 and logging.should_log(logging.DEBUG):
                 free = gc.mem_free()
                 alloc = gc.mem_alloc()
-                logging.debug(f'Memory: {alloc} allocated, {free} free ({free / (free + alloc) * 100:6.2f}% free)')
+                logging.debug('Memory: %s allocated, %s free (%6.2f%% free)' % (alloc, free,
+                                                                                free / (free + alloc) * 100))
 
             four_count += 1
             if four_count >= 4:  # check for new message every one second
@@ -475,13 +481,9 @@ async def main():
                     if picow_network.get_message() != last_message:
                         last_message = picow_network.get_message()
                         morse_code_sender.set_message(last_message)
-                    # can I get the time from NTP? give up after 3 failures.
                     if not time_set and ntp_failures < 3 and not ap_mode and ip_address is not None:
-                        try:
-                            await get_ntp_time(dns_servers=picow_network.get_dns_servers())
-                        except Exception as ex:
-                            logging.warning('NTP attempt failed: %s, %s' % (type(ex), ex), 'main:main')
-                        if time.time() > 1700000000:
+                        tt = await get_ntp_time(dns_servers=picow_network.get_dns_servers())
+                        if tt is not None and time.time() > 1700000000:
                             time_set = True
                         else:
                             ntp_failures += 1
