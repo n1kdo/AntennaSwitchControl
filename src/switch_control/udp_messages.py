@@ -19,7 +19,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-__version__ = '0.1.3'  # 2026-12-01
+__version__ = '0.1.4'  # 2026-12-07
 
 import asyncio
 import micro_logging as logging
@@ -52,7 +52,7 @@ NUM_ANTENNAS = const(8)  # this is the number of antennas, not the size of the a
 RADIO_NAMES_LENGTH = const(16)
 ANTENNA_NAMES_LENGTH = const(20)
 ANTENNA_BANDS_LENGTH = const(2)  # uint16 -- 2 bytes.
-SWITCH_NAME_LENGTH = const(64)
+SWITCH_NAME_LENGTH = const(64)  #TODO: this should be 32, that is the max size defined in utils.py is_hostname()
 
 # offsets into the raw message bytes
 BCAST_ANTENNAS_SELECTED_OFFSET = const(0)
@@ -238,6 +238,8 @@ class ReceiveBroadcasts:
         self.last_buf = bytearray(STATUS_BROADCAST_SIZE)
 
         self.run = True
+        self.invalidate()
+
         try:
             sockaddr = socket.getaddrinfo(receive_ip, receive_port)[0][-1]
             self.receive_socket.bind(sockaddr)
@@ -257,6 +259,7 @@ class ReceiveBroadcasts:
         invalidate the cached last message.
         """
         self.last_buf[:STATUS_BROADCAST_SIZE] = b'\0' * STATUS_BROADCAST_SIZE
+        self.last_buf[0] = 15  # force impossible value.
 
     def set_switch_name(self, name: bytes):
         """
