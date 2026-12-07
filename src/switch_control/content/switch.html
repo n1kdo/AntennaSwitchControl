@@ -199,6 +199,13 @@
             document.getElementById('refresh_radio_5').checked = (button_secs === 5);
         }
 
+        function retry_later() {
+            if (update_secs <= 0 && auto_updates <= 0) {
+                return;
+            }
+            schedule_update(update_secs > 0 ? update_secs * 1000 : 1000);
+        }
+
         // single choke point for polling: at most one pending timer, ever.
         function schedule_update(ms) {
             if (update_timeout !== 0) {
@@ -215,19 +222,19 @@
                 return;
             }
             xmlHttp.onreadystatechange = function () {
-                if (xmlHttp.readyState === 4 && xmlHttp.status === 200) {
-                    process_get_status_response(xmlHttp.responseText);
+                if (xmlHttp.readyState === 4) {
+                    if (xmlHttp.status === 200) {
+                        process_get_status_response(xmlHttp.responseText);
+                    } else {
+                        retry_later();
+                    }
                 }
             }
             xmlHttp.onerror = function () {
-                if (update_secs > 0) {
-                    schedule_update(update_secs * 1000);
-                }
+                retry_later();
             }
             xmlHttp.ontimeout = function () {
-                if (update_secs > 0) {
-                    schedule_update(update_secs * 1000);
-                }
+                retry_later();
             }
             xmlHttp.open("GET", "/api/status", true);
             xmlHttp.send();
@@ -334,7 +341,7 @@
         <a href="network.html">Network</a>
         <a href="files.html">Files</a>
     </div>
-    <div class="author"><a href="https://www.n1kdo.com" target="_blank">N1KDO</a> 20260918</div>
+    <div class="author"><a href="https://www.n1kdo.com" target="_blank">N1KDO</a> 20261207</div>
 </div>
 </body>
 </html>
