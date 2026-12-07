@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2026 J. B. Otterson N1KDO.'
-__version__ = '0.0.2'  # 2026-01-01
+__version__ = '0.0.3'  # 2026-12-07
 
 #
 # Copyright 2026 J. B. Otterson N1KDO.
@@ -43,6 +43,10 @@ _VALUE_ERROR = 'value must be int 0 to 8'
 class AntennasSelectedData(CachedConfigData):
     def __init__(self):
         super().__init__(ANTENNAS_SELECTED_FILE)
+
+    # Antenna selections are safety-relevant relay state; shorten the deferred-write
+    # window so a power loss within seconds of a selection does not silently revert it.
+    DEFAULT_WRITE_DELAY = 5
 
     @staticmethod
     def _default_config_data():

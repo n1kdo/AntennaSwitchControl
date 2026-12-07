@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.3'  # 2026-11-30
+__version__ = '0.1.4'  # 2026-12-07
 
 #
 # Copyright 2026 J. B. Otterson N1KDO.
@@ -134,7 +134,9 @@ class CachedConfigData:
             self._config_data[key] = value
             self._config_data_bytes.pop(key, None)
             self._dirty = True
-            self._deferred_write_timeout = DEFAULT_WRITE_DELAY
+            # per-instance hook so subclasses (e.g. antenna state) can shorten the
+            # deferred-write window; module default applies when not overridden.
+            self._deferred_write_timeout = getattr(self, 'DEFAULT_WRITE_DELAY', DEFAULT_WRITE_DELAY)
             if self._deferred_writer_task is None:
                 self._deferred_writer_task = asyncio.create_task(self._deferred_writer())
 
