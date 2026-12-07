@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.4'  # 2026-12-07
+__version__ = '0.1.5'  # 2026-12-07
 
 #
 # Copyright 2026 J. B. Otterson N1KDO.
@@ -41,6 +41,7 @@ else:
     import compatible_json as json
 
 DEFAULT_WRITE_DELAY = 60
+RETRY_BACKOFF = 1  # pause after a failed write before yielding to the event loop
 
 
 class CachedConfigData:
@@ -157,5 +158,9 @@ class CachedConfigData:
                     self._deferred_write_timeout -= 1
                 if self._dirty:
                     self._write_config_data()
+                    if self._dirty:
+                        # this pause is to yield to the event loop so that other tasks can run
+                        await asyncio.sleep(RETRY_BACKOFF)
+                        break
         finally:
             self._deferred_writer_task = None
