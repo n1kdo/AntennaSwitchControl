@@ -19,7 +19,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-__version__ = '0.1.4'  # 2026-12-07
+__version__ = '0.1.5'  # 2026-12-07
 
 import asyncio
 import micro_logging as logging
@@ -316,7 +316,8 @@ class ReceiveBroadcasts:
                                 await self.msgq.put((self.msgid, None))
                         else:
                             if logging.should_log(logging.DEBUG):
-                                logging.debug(f'unexpected msg_switch_name {switch_name}, want switch_name {self._switch_name}',
+                                logging.debug('unexpected msg_switch_name %s, want switch_name %s' % (switch_name,
+                                                                                                      self._switch_name),
                                                 'udp_messages:ReceiveBroadcasts:wait_for_datagram')
                 except Exception as exc:
                     logging.exception('problem receiving datagram',
