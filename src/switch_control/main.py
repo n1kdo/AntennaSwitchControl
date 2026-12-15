@@ -444,11 +444,14 @@ async def main():
         if upython:
             await asyncio.sleep(0.25)
 
-            if four_count == 0 and logging.should_log(logging.DEBUG):
-                free = gc.mem_free()
-                alloc = gc.mem_alloc()
-                logging.debug('Memory: %s allocated, %s free (%6.2f%% free)' % (alloc, free,
-                                                                                free / (free + alloc) * 100))
+            if four_count == 0:
+                pre_alloc = gc.mem_alloc()
+                gc.collect()
+                if logging.should_log(logging.DEBUG):
+                    free = gc.mem_free()
+                    alloc = gc.mem_alloc()
+                    logging.debug(f'Memory: {alloc} allocated, {free} free '
+                                  f'({free / (free + alloc) * 100:6.2f}% free, reclaimed={pre_alloc - alloc})')
 
             four_count += 1
             if four_count >= 4:  # check for new message every one second
