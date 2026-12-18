@@ -160,7 +160,9 @@
             try {
                 status_data = JSON.parse(message);
             } catch (e) {
-                alert("Invalid status data received.");
+                console.error("Switch page: Invalid status data received.");
+                // do not let a bad response kill the polling chain
+                retry_later();
                 return;
             }
             let antenna_names = status_data.antenna_names;
